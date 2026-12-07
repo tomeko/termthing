@@ -57,6 +57,20 @@ public static class Log
         }
     }
 
+    /// <summary>
+    /// Closes the current file so the next line opens one under the (new)
+    /// <see cref="AppPaths.LogsDirectory"/>, after the configuration moved.
+    /// </summary>
+    public static void ReopenAfterMove()
+    {
+        lock (_lock)
+        {
+            _writer?.Dispose();
+            _writer = null;
+            _disabled = false;   // the new place may be writable where the old one wasn't
+        }
+    }
+
     private static void EnsureWriter(DateOnly today)
     {
         if (_writer is not null && _writerDate == today) return;

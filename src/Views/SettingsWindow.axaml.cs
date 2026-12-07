@@ -116,6 +116,61 @@ public partial class SettingsWindow : Window
             _appRows.Add(ApplicationEntryRow.FromEntry(a));
 
         _appsGrid.ItemsSource = _appRows;
+
+        RefreshConfigLocation();
+    }
+
+    // -----------------------------------------------------------------------
+    // Configuration location
+    // -----------------------------------------------------------------------
+
+    private void RefreshConfigLocation()
+    {
+        var modeText = this.FindControl<TextBlock>("ConfigModeText")!;
+        var pathBox  = this.FindControl<TextBox>("ConfigPathBox")!;
+        var move     = this.FindControl<Button>("MoveConfigButton")!;
+
+        modeText.Text = AppPaths.Mode switch
+        {
+            ConfigMode.Portable => "Portable — stored next to the TermThing executable.",
+            ConfigMode.User     => "User folder — stored in your OS's per-user app data folder.",
+            _                   => $"Custom — chosen at launch ({AppPaths.ConfigDirArgument} or {AppPaths.ConfigDirEnvironmentVariable}).",
+        };
+        pathBox.Text = AppPaths.ConfigDirectory;
+
+        move.IsVisible = AppPaths.Mode != ConfigMode.Custom;
+        move.Content = AppPaths.Mode == ConfigMode.Portable
+            ? "Move to user folder…"
+            : "Make portable (move next to executable)…";
+    }
+
+    private async void OnOpenConfigFolderClicked(object? sender, RoutedEventArgs e)
+    {
+        try { await Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(AppPaths.ConfigDirectory)); }
+        catch (Exception ex) { await MessageDialog.ShowAsync(this, "Open folder", ex.Message); }
+    }
+
+    private async void OnMoveConfigClicked(object? sender, RoutedEventArgs e)
+    {
+        var target = AppPaths.Mode == ConfigMode.Portable ? ConfigMode.User : ConfigMode.Portable;
+        var targetDir = ConfigLocationMover.DirectoryFor(target);
+
+        var message = $"Copy the configuration (sessions, settings, known hosts) to:\n{targetDir}\n\nand use it from there from now on?";
+        if (target == ConfigMode.User)
+            message += "\n\nThe portable folder is renamed (kept as a backup), so this copy of TermThing uses the user folder from its next start too.";
+        else
+            message += "\n\nThe user folder is left as it is; this copy of TermThing uses the portable folder whenever it exists.";
+        if (ConfigLocationMover.HasConfiguration(target))
+            message += "\n\nThat folder already has a TermThing configuration (from another copy of TermThing?). It will be replaced; the existing files are kept as a backup next to it.";
+        message += "\n\nThis happens right away (Cancel in Settings won't undo it).";
+
+        if (!await MessageDialog.ShowConfirmAsync(this, "Move configuration", message)) return;
+
+        var result = ConfigLocationMover.MoveTo(target);
+        await MessageDialog.ShowAsync(this,
+            result.Succeeded ? "Configuration moved" : "Configuration not moved",
+            result.Message);
+        RefreshConfigLocation();
     }
 
     /// <summary>Switches to the Applications tab. Called by the SFTP view's "Manage applications…" link.</summary>

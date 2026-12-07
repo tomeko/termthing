@@ -10,7 +10,7 @@
 - **sftp browser built in**
 - **tabbed interface with floating windows**
 - **text editor with syntax highlighting**
-- **docker monitor, tail log windows, portable JSON config**
+- **docker monitor, tail log windows, JSON config (portable or per-user)**
 
 # Status
 It's a terminal emulator built by some random internet stranger. Don't assume this is battle-tested or comes with any warranty. That being said I built it for me and use it as a daily driver.
@@ -23,6 +23,16 @@ It's a terminal emulator built by some random internet stranger. Don't assume th
 ## Installation
 
 - Download the [latest release](https://github.com/tomeko/termthing/releases/latest) and run the executable directly (Requires .NET 10 runtime). Or build and run (see below)
+
+### Where the config lives
+
+Checked at startup, first match wins:
+
+1. `--config-dir <path>` (or the `TERMTHING_CONFIG_DIR` environment variable): that folder.
+2. **Portable:** a `config` folder next to the executable. Existing installs already have one, so they keep working as before.
+3. **User folder:** `%APPDATA%\TermThing` on Windows, `~/Library/Application Support/TermThing` on macOS, `~/.config/termthing` on Linux.
+
+Settings → General → *Configuration location* shows which one is in use, and moves the config between portable and the user folder.
 
 ## Building
 

@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using TermThing.Configuration;
 using TermThing.Diagnostics;
 
 namespace TermThing.Updater;
@@ -234,7 +235,10 @@ public static class UpdateInstaller
         sb.AppendLine($"del /Q \"{oldExe}\" 2>nul");
         sb.AppendLine($"if exist \"{oldExe}\" goto wait");
         sb.AppendLine($"move /Y \"{newExe}\" \"{oldExe}\"");
-        sb.AppendLine($"start \"\" \"{oldExe}\"");
+        var relaunchArgs = AppPaths.ConfigDirFromArguments is { } winDir
+            ? $" {AppPaths.ConfigDirArgument} \"{winDir}\""
+            : string.Empty;
+        sb.AppendLine($"start \"\" \"{oldExe}\"{relaunchArgs}");
         sb.AppendLine("del \"%~f0\"");
 
         File.WriteAllText(scriptPath, sb.ToString(), Encoding.ASCII);
@@ -267,7 +271,12 @@ public static class UpdateInstaller
         sb.AppendLine("while kill -0 \"$PID\" 2>/dev/null; do sleep 0.2; done");
         sb.AppendLine("mv -f \"$NEW\" \"$OLD\"");
         sb.AppendLine("chmod +x \"$OLD\"");
-        sb.AppendLine("\"$OLD\" &");
+        // Relaunch where it was started from: a --config-dir must survive the update.
+        // (TERMTHING_CONFIG_DIR does on its own: the script inherits the environment.)
+        var relaunchArgs = AppPaths.ConfigDirFromArguments is { } dir
+            ? $" {AppPaths.ConfigDirArgument} '{dir.Replace("'", "'\\''")}'"
+            : string.Empty;
+        sb.AppendLine($"\"$OLD\"{relaunchArgs} &");
         sb.AppendLine("rm -- \"$0\"");
 
         File.WriteAllText(scriptPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));

@@ -32,7 +32,7 @@ public partial class AboutDialog : Window
         if (typeof(Application).Assembly.GetName().Version is { } avalonia)
             _info.Add(("Avalonia", VersionHelper.Format(avalonia)));
         _info.Add(("OS", $"{RuntimeInformation.OSDescription} ({RuntimeInformation.RuntimeIdentifier})"));
-        _info.Add(("Config", AppPaths.ConfigDirectory));
+        _info.Add(($"Config ({AppPaths.Mode})", AppPaths.ConfigDirectory));
 
         for (var i = 0; i < _info.Count; i++)
         {

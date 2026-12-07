@@ -1,8 +1,8 @@
 namespace TermThing.Configuration;
 
 /// <summary>
-/// User-curated application settings persisted to <c>appsettings.json</c> next to the
-/// executable. These settings are never included in session import/export.
+/// User-curated application settings persisted to <c>appsettings.json</c> in the
+/// configuration folder (see <see cref="AppPaths"/>). These settings are never included in session import/export.
 /// </summary>
 public sealed class AppSettings
 {

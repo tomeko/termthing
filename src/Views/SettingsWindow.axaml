@@ -25,6 +25,7 @@
                  General
                  ============================================================ -->
             <TabItem Header="General">
+                <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="8" Spacing="12">
                     <TextBlock Text="Recent sessions"
                                FontWeight="SemiBold"
@@ -110,7 +111,29 @@
                         <Button x:Name="SyncSshConfigButton"       Content="Sync from SSH config…"   Click="OnSyncSshConfigClicked"/>
                         <Button x:Name="ImportSshConfigFileButton" Content="Import SSH config file…" Click="OnImportSshConfigFileClicked"/>
                     </StackPanel>
+
+                    <TextBlock Text="Configuration location"
+                               FontWeight="SemiBold"
+                               Margin="0,8,0,2"/>
+
+                    <TextBlock x:Name="ConfigModeText"
+                               TextWrapping="Wrap"/>
+
+                    <TextBox x:Name="ConfigPathBox"
+                             IsReadOnly="True"
+                             FontSize="12"/>
+
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button x:Name="OpenConfigFolderButton" Content="Open folder"  Click="OnOpenConfigFolderClicked"/>
+                        <Button x:Name="MoveConfigButton"       Content="Move…"        Click="OnMoveConfigClicked"/>
+                    </StackPanel>
+
+                    <TextBlock Text="Portable: a config folder next to the TermThing executable, used whenever it exists. User folder: your OS's per-user app data folder, shared by every copy of TermThing that has no portable folder. To run a copy against any other folder, start it with --config-dir &lt;path&gt; (or set TERMTHING_CONFIG_DIR)."
+                               FontSize="11"
+                               Foreground="Gray"
+                               TextWrapping="Wrap"/>
                 </StackPanel>
+                </ScrollViewer>
             </TabItem>
 
             <!-- ============================================================
