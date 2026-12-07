@@ -5,6 +5,29 @@
              x:Class="TermThing.Views.SessionTreeView"
              Background="#252526">
 
+    <DockPanel>
+        <!-- Header: same layout and button size as the SFTP browser's, with Hide in the
+             same place, so the side pane's two tabs look and work alike. -->
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="4,4,4,2">
+            <TextBlock Grid.Column="0" Text="Sessions" Margin="4,0,0,0"
+                       VerticalAlignment="Center" Foreground="#cccccc" FontSize="12"/>
+            <Button x:Name="NewSessionHeaderButton" Grid.Column="1" Classes="paneHeaderButton"
+                    ToolTip.Tip="New session">
+                <materialIcons:MaterialIcon Kind="Plus" Width="16" Height="16"/>
+            </Button>
+            <Button x:Name="NewGroupHeaderButton" Grid.Column="2" Classes="paneHeaderButton"
+                    ToolTip.Tip="New group (inside the selected group)">
+                <materialIcons:MaterialIcon Kind="FolderPlusOutline" Width="16" Height="16"/>
+            </Button>
+            <Button x:Name="CollapseAllHeaderButton" Grid.Column="3" Classes="paneHeaderButton"
+                    ToolTip.Tip="Collapse all groups">
+                <materialIcons:MaterialIcon x:Name="CollapseAllIcon" Kind="UnfoldLessHorizontal" Width="16" Height="16"/>
+            </Button>
+            <Button x:Name="HideSessionsHeaderButton" Grid.Column="4" Classes="paneHeaderButton">
+                <materialIcons:MaterialIcon Kind="ChevronDoubleLeft" Width="16" Height="16"/>
+            </Button>
+        </Grid>
+
     <Panel>
         <TreeView x:Name="SessionTree"
                   DoubleTapped="OnTreeDoubleTapped"
@@ -45,5 +68,6 @@
              IsHitTestVisible=False so it never intercepts pointer events. -->
         <Canvas x:Name="DropOverlayCanvas" IsHitTestVisible="False"/>
     </Panel>
+    </DockPanel>
 
 </UserControl>

@@ -97,6 +97,9 @@
             <views:PaneToolbar x:Name="PaneToolbar" Grid.Column="3"/>
         </Grid>
 
+        <!-- Collapsed left pane: a strip to expand it again (built in code). -->
+        <ContentControl x:Name="LeftStripHost" DockPanel.Dock="Left" IsVisible="False"/>
+
         <!-- Body: left pane | splitter | terminal tabs -->
         <Grid x:Name="MainBodyGrid">
             <Grid.ColumnDefinitions>
@@ -106,7 +109,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- Left pane: Sessions tree / SFTP browser -->
-            <Border Grid.Column="0" Classes="pane">
+            <Border x:Name="LeftPane" Grid.Column="0" Classes="pane">
                 <TabControl x:Name="LeftTabs"
                             TabStripPlacement="Bottom"
                             Background="#252526">
@@ -125,7 +128,8 @@
                 </TabControl>
             </Border>
 
-            <GridSplitter Grid.Column="1"
+            <GridSplitter x:Name="LeftSplitter"
+                          Grid.Column="1"
                           Background="#444"
                           ResizeDirection="Columns"
                           DragCompleted="OnSplitterDragCompleted"/>

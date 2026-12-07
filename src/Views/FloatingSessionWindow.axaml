@@ -60,7 +60,7 @@
         </Grid>
 
         <!-- SFTP panel — hidden by default, shown when session has SFTP -->
-        <Border Grid.Row="1" Grid.Column="0" Classes="pane">
+        <Border x:Name="SftpPaneBorder" Grid.Row="1" Grid.Column="0" Classes="pane">
             <ContentControl x:Name="SftpHost"
                             IsVisible="False"
                             Background="#252526"/>

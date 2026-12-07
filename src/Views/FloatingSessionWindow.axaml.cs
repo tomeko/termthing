@@ -65,6 +65,24 @@ public partial class FloatingSessionWindow : Window
         // Place the session host panel (terminal + any overlays) in the terminal slot.
         TerminalHost.Content = sessionHost;
 
+        // Collapsed SFTP pane: a strip to expand it again, in the pane's own column.
+        _sidePaneStrip = new SidePaneStrip([]) { IsVisible = false };
+        Grid.SetRow(_sidePaneStrip, 1);
+        Grid.SetColumn(_sidePaneStrip, 0);
+        ContentGrid.Children.Add(_sidePaneStrip);
+        _sidePaneStrip.ExpandRequested += _ => SidePaneCollapsed = false;
+        AddHandler(SidePaneStrip.HideRequestedEvent, (_, e) =>
+        {
+            e.Handled = true;
+            SidePaneCollapsed = true;
+        });
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (!SidePaneStrip.IsToggleGesture(e)) return;
+            e.Handled = true;
+            if (SftpHost.Content is not null) SidePaneCollapsed = !SidePaneCollapsed;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
         // If the session has an SFTP browser, show it in the left panel.
         SetSftpPanel(sftpPanel);
 
@@ -105,10 +123,52 @@ public partial class FloatingSessionWindow : Window
     internal void SetSftpPanel(Control? panel)
     {
         SftpHost.Content = panel;
-        SftpHost.IsVisible = SftpSplitter.IsVisible = panel is not null;
+        ApplySidePaneLayout();
+    }
+
+    private readonly SidePaneStrip _sidePaneStrip;
+    private bool _sidePaneCollapsed;
+
+    /// <summary>
+    /// Whether this window's SFTP pane is collapsed to a strip (the browser stays
+    /// connected). This window's own, like each tab's in the main window; it travels
+    /// with the tab when it floats or docks back.
+    /// </summary>
+    public bool SidePaneCollapsed
+    {
+        get => _sidePaneCollapsed;
+        set
+        {
+            if (_sidePaneCollapsed == value) return;
+            _sidePaneCollapsed = value;
+            ApplySidePaneLayout();
+            SidePaneCollapsedChanged?.Invoke(this, value);
+            if (value) FocusTerminal();
+        }
+    }
+
+    /// <summary>Raised when <see cref="SidePaneCollapsed"/> changes.</summary>
+    public event EventHandler<bool>? SidePaneCollapsedChanged;
+
+    private void FocusTerminal()
+        => TerminalHost.GetVisualDescendants().OfType<TerminalControl>().FirstOrDefault()?.Focus();
+
+    private void ApplySidePaneLayout()
+    {
+        bool hasPanel  = SftpHost.Content is not null;
+        bool collapsed = hasPanel && _sidePaneCollapsed;
+        bool shown     = hasPanel && !collapsed;
+
+        SftpHost.IsVisible = SftpSplitter.IsVisible = SftpPaneBorder.IsVisible = shown;
+        _sidePaneStrip.IsVisible = collapsed;
 
         var columns = ContentGrid.ColumnDefinitions;
-        if (panel is not null)
+        if (collapsed)
+        {
+            columns[0].Width = GridLength.Auto;   // just the strip
+            columns[1].Width = new GridLength(0);
+        }
+        else if (shown)
         {
             // Restore the saved SFTP panel width (same setting used by the main window).
             var savedWidth = SettingsService.Temp.LeftColumnWidthPx;

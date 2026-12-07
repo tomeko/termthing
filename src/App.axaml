@@ -29,6 +29,18 @@
             <Setter Property="BorderBrush" Value="#5AA9FF"/>
         </Style>
 
+        <!-- Icon buttons in the side pane's headers (Sessions and SFTP): one fixed size,
+             so they line up and match across both. -->
+        <Style Selector="Button.paneHeaderButton">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+
         <!-- Remove the white cell selection border from all DataGrids globally -->
         <Style Selector="DataGridCell">
             <Setter Property="FocusAdorner" Value="{x:Null}"/>

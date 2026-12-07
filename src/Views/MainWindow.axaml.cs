@@ -67,6 +67,12 @@ public partial class MainWindow : Window, ISessionPromptHost
         public TmuxBadge? Badge { get; set; }
         /// <summary>The TMUX badge on the floating window's toolbar, while the tab floats.</summary>
         public TmuxBadge? FloatingBadge { get; set; }
+        /// <summary>
+        /// Whether the side pane (Sessions/SFTP) is collapsed while this tab is shown.
+        /// Each tab's own: switching tabs applies the new tab's. Carried to and from its
+        /// floating window.
+        /// </summary>
+        public bool SidePaneCollapsed { get; set; }
     }
 
     // Floating sessions in the order they were popped out (drives the header chips).
@@ -179,6 +185,24 @@ public partial class MainWindow : Window, ISessionPromptHost
         // Restore left-column width
         if (_mainBodyGrid != null && temp.LeftColumnWidthPx > 0)
             _mainBodyGrid.ColumnDefinitions[0].Width = new GridLength(temp.LeftColumnWidthPx, GridUnitType.Pixel);
+
+        // Side pane collapse (per tab): the strip that stands in for it, the SFTP
+        // header's hide button, and Ctrl/Cmd+Shift+B. Tunnel, so the shortcut is seen
+        // before a focused terminal turns it into input.
+        _leftStrip = new SidePaneStrip([(MaterialIconKind.ViewList, "Sessions"), (MaterialIconKind.FolderNetworkOutline, "SFTP")]);
+        _leftStrip.ExpandRequested += tab => SetSidePaneCollapsed(false, tab);
+        LeftStripHost.Content = _leftStrip;
+        AddHandler(SidePaneStrip.HideRequestedEvent, (_, e) =>
+        {
+            e.Handled = true;
+            SetSidePaneCollapsed(true);
+        });
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (!SidePaneStrip.IsToggleGesture(e)) return;
+            e.Handled = true;
+            SetSidePaneCollapsed(!_sidePaneShownCollapsed);
+        }, RoutingStrategies.Tunnel);
 
         // Restore window size, then maximized state
         if (temp.WindowWidth > 0)  Width  = temp.WindowWidth;
@@ -1323,6 +1347,8 @@ public partial class MainWindow : Window, ISessionPromptHost
                 bool open = !inst.IsSftpActive;
                 if (!await inst.SetSftpEnabledAsync(open))
                     Toast.Show(this, open ? "Couldn't open the SFTP browser." : "Couldn't close the SFTP browser.");
+                else if (open)
+                    RevealSftp(state);   // asked for it explicitly: don't leave it collapsed
             };
             menu.Items.Add(sftp);
             menu.Items.Add(new Separator());
@@ -1979,6 +2005,8 @@ public partial class MainWindow : Window, ISessionPromptHost
             Height = Bounds.Height,
         };
 
+        win.SidePaneCollapsed = state.SidePaneCollapsed;
+        win.SidePaneCollapsedChanged += (_, collapsed) => state.SidePaneCollapsed = collapsed;
         state.FloatingWindow = win;
         win.Show();
         _floatingOrder.Add(state);
@@ -2112,6 +2140,70 @@ public partial class MainWindow : Window, ISessionPromptHost
         win.Activate();
     }
 
+    // -----------------------------------------------------------------------
+    // Side pane collapse (per tab)
+    // -----------------------------------------------------------------------
+
+    private SidePaneStrip _leftStrip = null!;
+    private bool _sidePaneShownCollapsed;
+
+    private TabState? CurrentTabState()
+        => TerminalTabs?.SelectedItem is TabItem t && _tabStates.TryGetValue(t, out var s) ? s : null;
+
+    /// <summary>
+    /// Collapses or expands the side pane for the selected tab, and remembers it on that
+    /// tab. With no tab open there is nothing to make room for, so it stays shown.
+    /// <paramref name="showTab"/> picks the pane's tab (Sessions 0, SFTP 1) on expand.
+    /// </summary>
+    private void SetSidePaneCollapsed(bool collapsed, int? showTab = null)
+    {
+        var state = CurrentTabState();
+        if (state is null && collapsed) return;
+        if (state is not null) state.SidePaneCollapsed = collapsed;
+        ApplySidePane(collapsed);
+        if (!collapsed && showTab is { } index && LeftTabs is not null) LeftTabs.SelectedIndex = index;
+        if (collapsed && state?.Overlay is null && (state?.Instance?.Terminal as Control ?? state?.Instance?.TabContent) is { } term)
+            FocusTerminal(term);   // focus was in the pane that just went away
+    }
+
+    /// <summary>Lays the side pane out collapsed (strip only) or at its saved width.</summary>
+    private void ApplySidePane(bool collapsed)
+    {
+        if (_mainBodyGrid is null || collapsed == _sidePaneShownCollapsed) return;
+        _sidePaneShownCollapsed = collapsed;
+
+        var columns = _mainBodyGrid.ColumnDefinitions;
+        if (collapsed)
+        {
+            // Keep the width it had, to come back to (also what a splitter drag saves).
+            if (columns[0].ActualWidth > 0)
+                SettingsService.Temp.LeftColumnWidthPx = columns[0].ActualWidth;
+            columns[0].MinWidth = 0;
+            columns[0].Width = new GridLength(0);
+            columns[1].Width = new GridLength(0);
+        }
+        else
+        {
+            var width = SettingsService.Temp.LeftColumnWidthPx;
+            columns[0].MinWidth = 180;
+            columns[0].Width = new GridLength(width > 0 ? width : 260, GridUnitType.Pixel);
+            columns[1].Width = new GridLength(4, GridUnitType.Pixel);
+        }
+        LeftPane.IsVisible = LeftSplitter.IsVisible = !collapsed;
+        LeftStripHost.IsVisible = collapsed;
+    }
+
+    /// <summary>Shows <paramref name="state"/>'s SFTP browser: expands its pane, wherever the tab is.</summary>
+    private void RevealSftp(TabState state)
+    {
+        if (state.FloatingWindow is { } win)
+            win.SidePaneCollapsed = false;
+        else if (ReferenceEquals(CurrentTabState(), state))
+            SetSidePaneCollapsed(false, showTab: 1);
+        else
+            state.SidePaneCollapsed = false;
+    }
+
     private static void FocusTerminal(Control terminal)
     {
         void OnLoaded(object? s, RoutedEventArgs _)
@@ -2140,6 +2232,9 @@ public partial class MainWindow : Window, ISessionPromptHost
     {
         UpdateSplitButtons();
         if (TerminalTabs is null) return;
+        // The side pane follows the selected tab's own setting (shown when there's no tab).
+        ApplySidePane(CurrentTabState()?.SidePaneCollapsed ?? false);
+        SessionTree.CanHidePane = CurrentTabState() is not null;
         if (TerminalTabs.SelectedItem is not TabItem selected) return;
 
         _tabStates.TryGetValue(selected, out var selState);

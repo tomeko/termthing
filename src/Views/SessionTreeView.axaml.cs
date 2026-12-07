@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using System.Linq;
 using Material.Icons;
+using Material.Icons.Avalonia;
 using TermThing.Sessions;
 using Avalonia;
 
@@ -109,6 +110,8 @@ public partial class SessionTreeView : UserControl
 
         var mnuNewSubgroup = new MenuItem { Header = "New Subgroup" };
         mnuNewSubgroup.Click += OnNewSubgroupClicked;
+
+        WireHeaderButtons();
 
         _mnuRename    = new MenuItem { Header = "Rename"    }; _mnuRename.Click    += OnRenameClicked;
         _mnuDuplicate = new MenuItem { Header = "Duplicate" }; _mnuDuplicate.Click += OnDuplicateClicked;
@@ -368,6 +371,119 @@ public partial class SessionTreeView : UserControl
         TreeChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// The header's icon buttons: the same actions as the context menu's, for the selected
+    /// group (or the top level), plus collapse-all and hiding the side pane.
+    /// </summary>
+    private void WireHeaderButtons()
+    {
+        var newSession = this.FindControl<Button>("NewSessionHeaderButton")!;
+        var flyout = new MenuFlyout();
+        var local  = new MenuItem { Header = "🖥 Local…"  }; local.Click  += (_, _) => NewSession(SessionKind.Local);
+        var ssh    = new MenuItem { Header = "🌐 SSH…"    }; ssh.Click    += (_, _) => SshSessionCreateRequested?.Invoke(this, SelectedGroup() ?? RootGroup!);
+        var serial = new MenuItem { Header = "🔌 Serial…" }; serial.Click += (_, _) => NewSession(SessionKind.Serial);
+        flyout.Items.Add(local);
+        flyout.Items.Add(ssh);
+        flyout.Items.Add(serial);
+        newSession.Flyout = flyout;
+
+        this.FindControl<Button>("NewGroupHeaderButton")!.Click += OnNewSubgroupClicked;
+
+        this.FindControl<Button>("CollapseAllHeaderButton")!.Click += (_, _) => OnCollapseToggleClicked();
+
+        var hide = this.FindControl<Button>("HideSessionsHeaderButton")!;
+        ToolTip.SetShowOnDisabled(hide, true);   // so the disabled one still says why
+        hide.Click += (_, _) => RaiseEvent(new RoutedEventArgs(SidePaneStrip.HideRequestedEvent, this));
+        CanHidePane = false;
+    }
+
+    /// <summary>
+    /// Whether the Hide button works: the pane is hidden per tab, so with no tab open
+    /// there is nothing to hide it for. Set by the window as tabs come and go.
+    /// </summary>
+    public bool CanHidePane
+    {
+        set
+        {
+            var hide = this.FindControl<Button>("HideSessionsHeaderButton");
+            if (hide is null) return;
+            hide.IsEnabled = value;
+            ToolTip.SetTip(hide, value
+                ? $"Hide the side pane ({SidePaneStrip.ShortcutText})"
+                : "Open a session to hide the side pane (it's hidden per tab)");
+        }
+    }
+
+    // Collapse all / expand back. Collapse-all remembers which groups were open; once
+    // every group is collapsed (by it or by hand) the button turns into "expand back",
+    // which reopens exactly those — or every group, with nothing remembered (e.g. after
+    // a restart). The memory lasts for this run only.
+    private Dictionary<Guid, bool>? _expansionBeforeCollapse;
+    private bool _updatingExpansion;
+
+    /// <summary>Groups with something in them: the only ones whose expansion shows.</summary>
+    private IEnumerable<SessionTreeNode> FoldableGroups()
+    {
+        IEnumerable<SessionTreeNode> Walk(IEnumerable<SessionTreeNode> nodes) =>
+            nodes.SelectMany(n => Walk(n.Children).Prepend(n));
+        return Walk(_tree.ItemsSource?.Cast<SessionTreeNode>() ?? []).Where(n => n.IsGroup && n.Children.Count > 0);
+    }
+
+    private bool AllCollapsed()
+    {
+        var groups = FoldableGroups().ToList();
+        return groups.Count > 0 && groups.All(g => !g.IsExpanded);
+    }
+
+    private void OnCollapseToggleClicked()
+    {
+        var groups = FoldableGroups().ToList();
+        if (groups.Count == 0) return;
+        _updatingExpansion = true;
+        try
+        {
+            if (AllCollapsed())
+            {
+                var before = _expansionBeforeCollapse;
+                foreach (var g in groups)
+                    g.IsExpanded = before is null || before.GetValueOrDefault(((SessionGroup)g.Tag).Id, true);
+                _expansionBeforeCollapse = null;
+            }
+            else
+            {
+                _expansionBeforeCollapse = groups.ToDictionary(g => ((SessionGroup)g.Tag).Id, g => g.IsExpanded);
+                foreach (var g in groups) g.IsExpanded = false;
+            }
+        }
+        finally { _updatingExpansion = false; }
+        UpdateCollapseToggle();
+    }
+
+    /// <summary>Shows "collapse all" or "expand back", for the tree as it is now.</summary>
+    private void UpdateCollapseToggle()
+    {
+        var button = this.FindControl<Button>("CollapseAllHeaderButton");
+        var icon   = this.FindControl<MaterialIcon>("CollapseAllIcon");
+        if (button is null || icon is null) return;
+        bool expandBack = AllCollapsed();
+        icon.Kind = expandBack ? MaterialIconKind.UnfoldMoreHorizontal : MaterialIconKind.UnfoldLessHorizontal;
+        ToolTip.SetTip(button, !expandBack ? "Collapse all groups"
+            : _expansionBeforeCollapse is not null ? "Expand groups back to how they were"
+            : "Expand all groups");
+    }
+
+    /// <summary>Follows hand-made folding too, so the button always matches the tree.</summary>
+    private void WatchExpansion()
+    {
+        foreach (var g in FoldableGroups())
+            g.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(SessionTreeNode.IsExpanded) && !_updatingExpansion)
+                    UpdateCollapseToggle();
+            };
+        UpdateCollapseToggle();
+    }
+
     private async void OnNewSubgroupClicked(object? sender, RoutedEventArgs e)
     {
         var parent = SelectedGroup() ?? RootGroup!;
@@ -529,6 +645,7 @@ public partial class SessionTreeView : UserControl
         // in the context-menu handlers.
         var root = WrapGroup(RootGroup);
         _tree.ItemsSource = root.Children;
+        WatchExpansion();
     }
 
     private static SessionTreeNode WrapGroup(SessionGroup group)

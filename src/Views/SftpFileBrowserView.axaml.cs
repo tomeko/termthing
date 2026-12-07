@@ -235,6 +235,8 @@ public partial class SftpFileBrowserView : UserControl
         _definition      = definition;
         _saveConfig      = saveConfig;
         InitializeComponent();
+        if (this.FindControl<Button>("HideSftpButton") is { } hide)
+            ToolTip.SetTip(hide, $"Hide the side pane; SFTP stays connected ({SidePaneStrip.ShortcutText})");
 
         _pathBox               = this.FindControl<TextBox>("PathBox")!;
         _refreshButton         = this.FindControl<Button>("RefreshButton")!;
@@ -375,7 +377,12 @@ public partial class SftpFileBrowserView : UserControl
     {
         if (_navigating) return;
         _navigating = true;
-        if (!await EnsureConnectedAsync()) { _navigating = false; return; }
+        if (!await EnsureConnectedAsync())
+        {
+            _navigating = false;
+            await Dispatcher.UIThread.InvokeAsync(() => _pathBox.Text = _currentPath);
+            return;
+        }
 
         try
         {
@@ -427,7 +434,14 @@ public partial class SftpFileBrowserView : UserControl
         }
         catch (Exception ex)
         {
-            await Dispatcher.UIThread.InvokeAsync(() => SetStatus($"Error: {ex.Message}"));
+            // Nothing changed (e.g. a typed path that doesn't exist): show the folder still
+            // on display again, not whatever was typed, and say why.
+            var failed = path;
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                _pathBox.Text = _currentPath;
+                SetStatus($"Can't open {failed}: {ex.Message}");
+            });
         }
         finally
         {
@@ -642,12 +656,23 @@ public partial class SftpFileBrowserView : UserControl
     private void OnCloseSftpClicked(object? sender, RoutedEventArgs e)
         => CloseRequested?.Invoke(this, EventArgs.Empty);
 
+    /// <summary>Hide button: collapses the side pane (SFTP stays connected). See <see cref="SidePaneStrip.HideRequestedEvent"/>.</summary>
+    private void OnHideSftpClicked(object? sender, RoutedEventArgs e)
+        => RaiseEvent(new RoutedEventArgs(SidePaneStrip.HideRequestedEvent, this));
+
     private void OnPathBoxKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)
         {
             var text = _pathBox.Text?.Trim();
             if (!string.IsNullOrWhiteSpace(text)) NavigateTo(text);
+            else _pathBox.Text = _currentPath;
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            // Abandon the edit: back to the folder on display.
+            _pathBox.Text = _currentPath;
             e.Handled = true;
         }
     }
