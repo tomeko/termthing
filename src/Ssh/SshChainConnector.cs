@@ -265,7 +265,7 @@ internal static class SshChainConnector
                 ex.Message.Contains("passphrase", StringComparison.OrdinalIgnoreCase) ||
                 ex.Message.Contains("encrypted",  StringComparison.OrdinalIgnoreCase))
             {
-                var pp = await promptHost.PromptForPassphraseAsync(hop.KeyFilePath, hop.DisplayName);
+                var pp = await KeyPassphrasePrompt.PromptUntilValidAsync(promptHost, hop.KeyFilePath, hop.DisplayName);
                 if (pp is null)
                     throw new OperationCanceledException($"User cancelled passphrase for jump hop {hopNumber}.");
                 hop.JumpHop.TransientKeyPassphrase = pp;

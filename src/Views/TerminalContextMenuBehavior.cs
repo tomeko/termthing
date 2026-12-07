@@ -14,7 +14,9 @@ namespace TermThing.Views;
 /// <summary>
 /// Attaches mouse and paste-flow behaviours to a <see cref="TerminalControl"/>:
 ///
-/// • RightClick (no modifier)        → paste (with confirmation dialog by default).
+/// • RightClick / MiddleClick        → paste (with confirmation dialog by default), per
+///                                     <see cref="AppSettings.MousePasteButton"/>. A plain
+///                                     right-click that doesn't paste opens the menu.
 /// • Ctrl+RightClick                 → context menu (Copy / Paste / Clear Scrollback).
 /// • Ctrl+MouseWheel                 → adjust font size, persist to TempSettings.
 /// • Ctrl+Shift+V (Cmd+V on macOS)   → sanitized paste, no confirmation.
@@ -28,7 +30,6 @@ namespace TermThing.Views;
 ///   - "Copy as HTML" with ANSI colour preservation.
 ///   - In-terminal search (Ctrl+F) using XTerm's search API.
 ///   - Hyperlink detection (OSC 8 or regex-based) with Ctrl+Click.
-///   - Middle-click paste (X11-style primary-selection paste).
 ///   - Configurable scroll lines per wheel notch.
 /// </summary>
 public static class TerminalContextMenuBehavior
@@ -114,7 +115,12 @@ public static class TerminalContextMenuBehavior
         if (sender is not TerminalControl tc) return;
 
         var props = e.GetCurrentPoint(tc).Properties;
-        if (!props.IsRightButtonPressed) return;
+        var pasteButton = SettingsService.App.MousePasteButton;
+        bool right  = props.IsRightButtonPressed;
+        // Middle-click is only ours when it pastes; otherwise it goes on to the terminal
+        // library (which reports it to mouse-tracking apps) untouched.
+        bool middle = props.IsMiddleButtonPressed && pasteButton != MousePasteButton.Right;
+        if (!right && !middle) return;
 
         // Always claim the event — we replace the terminal library's default behaviour.
         e.Handled = true;
@@ -122,14 +128,15 @@ public static class TerminalContextMenuBehavior
         var view  = GetTerminalView(tc);
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
 
-        if (ctrl)
+        if (right && (ctrl || pasteButton == MousePasteButton.Middle))
         {
-            // Ctrl+RightClick → show the explicit Copy/Paste/Clear menu.
+            // Ctrl+RightClick (or any right-click when middle-click is the paste button)
+            // → show the explicit Copy/Paste/Clear menu.
             BuildContextMenu(tc).Open(tc);
             return;
         }
 
-        // RightClick → always paste (gated by confirmation settings).
+        // The paste button → always paste (gated by confirmation settings).
         // Copy lives on the explicit context menu so a stray single-cell selection
         // can never silently swallow a paste action.
         if (view != null)

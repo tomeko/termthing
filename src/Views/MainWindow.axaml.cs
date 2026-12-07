@@ -922,9 +922,13 @@ public partial class MainWindow : Window, ISessionPromptHost
         catch (SshAuthenticationException ex)
         {
             TerminalTabs.Items.Remove(connectingTab);
-            // Clear the cached wrong password so the next launch re-prompts instead of failing silently
+            // Clear the cached secrets so the next launch re-prompts instead of reusing a
+            // wrong one until the app restarts.
             if (def.Settings is SshSettings authSs)
-                authSs.TransientPassword = string.Empty;
+            {
+                authSs.TransientPassword      = string.Empty;
+                authSs.TransientKeyPassphrase = string.Empty;
+            }
             await ShowErrorAsync("Authentication failed", ex.Message);
         }
         catch (NotImplementedException ex)
@@ -980,6 +984,14 @@ public partial class MainWindow : Window, ISessionPromptHost
         return tab;
     }
 
+    private static string TabLabel(SessionDefinition def, string terminalTitle)
+        => string.IsNullOrWhiteSpace(def.Name) ? terminalTitle : def.Name;
+
+    private static string TabToolTip(SessionDefinition def, string terminalTitle)
+        => string.IsNullOrWhiteSpace(terminalTitle) || terminalTitle == def.Name
+            ? TabLabel(def, terminalTitle)
+            : $"{TabLabel(def, terminalTitle)}\n{terminalTitle}";
+
     private void AddTab(ISessionInstance instance, SessionDefinition def, string initialTitle)
     {
         var tabIcon = new MaterialIcon
@@ -994,11 +1006,12 @@ public partial class MainWindow : Window, ISessionPromptHost
 
         var titleBlock = new TextBlock
         {
-            Text = initialTitle,
+            Text = TabLabel(def, initialTitle),
             FontSize = 13,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0),
         };
+        ToolTip.SetTip(titleBlock, TabToolTip(def, initialTitle));
 
         // SSH tabs: the TMUX badge shows whether the tab is in tmux, and opens the tmux menu.
         var badge = def.Settings is SshSettings ? new TmuxBadge { Margin = new Thickness(0, 0, 6, 0) } : null;
@@ -1173,8 +1186,14 @@ public partial class MainWindow : Window, ISessionPromptHost
 
     private void WireSessionInstance(TabState state, ISessionInstance instance)
     {
-        // The session's title follows the active pane's OSC title.
-        instance.TitleChanged += (_, _) => state.TitleBlock.Text = instance.Title;
+        // The tab shows the session's name; the active pane's OSC title (what the remote
+        // shell sets, typically user@host: dir) is in the tooltip. A session without a
+        // name falls back to showing the OSC title itself.
+        instance.TitleChanged += (_, _) =>
+        {
+            state.TitleBlock.Text = TabLabel(state.Def, instance.Title);
+            ToolTip.SetTip(state.TitleBlock, TabToolTip(state.Def, instance.Title));
+        };
 
         instance.SessionEnded += (_, _) =>
         {
@@ -1441,11 +1460,33 @@ public partial class MainWindow : Window, ISessionPromptHost
     /// <summary>A shell tab: sessions to show in this tab or a new one (control mode), and the legacy actions.</summary>
     private void BuildShellModeItems(ContextMenu root, TabState state, SshSessionInstance ssh, SshSessionInstance.TmuxMenuState menu)
     {
+        // The shell is in tmux already (started by hand, or a legacy attach): offer to
+        // show that session natively instead of leaving it running inside the shell.
+        if (menu.Own is { } own)
+        {
+            var native = new MenuItem { Header = $"Show '{own.SessionName}' Natively" };
+            ToolTip.SetTip(native,
+                "This tab's shell is running tmux itself. Show the session through control mode " +
+                "(native tabs and panes) and detach the shell's tmux client.");
+            native.Click += async (_, _) => await RunTmuxActionAsync(state, ssh, ssh.ShowOwnTmuxNativelyAsync);
+            root.Items.Add(native);
+            root.Items.Add(new Separator());
+        }
+
         foreach (var session in menu.Sessions)
         {
             var name = session.Name;
-            var item = new MenuItem { Header = $"{name}  ({SessionDetail(session)})" };
-            item.Click += async (_, _) => await RunTmuxActionAsync(state, ssh, () => ssh.EnterTmuxAsync(name));
+            bool isOwn = menu.Own?.SessionName == name;
+            var item = new MenuItem
+            {
+                Header = isOwn
+                    ? $"● {name}  (this shell)"
+                    : $"{name}  ({SessionDetail(session)})",
+            };
+            // Picking the shell's own session takes it over rather than adding a second
+            // client next to the one still running in the hidden shell.
+            item.Click += async (_, _) => await RunTmuxActionAsync(state, ssh,
+                isOwn ? ssh.ShowOwnTmuxNativelyAsync : () => ssh.EnterTmuxAsync(name));
             root.Items.Add(item);
         }
         if (menu.Sessions.Count == 0) root.Items.Add(Disabled("No sessions"));

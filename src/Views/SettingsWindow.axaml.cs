@@ -67,6 +67,9 @@ public partial class SettingsWindow : Window
     private CheckBox _skipNewlinePasteConfirm = null!;
     private CheckBox _sftpUse12HourTime = null!;
     private ComboBox _tmuxLegacyMode = null!;
+    private ComboBox _mousePasteButton = null!;
+    private static readonly MousePasteButton[] MousePasteButtons =
+        [MousePasteButton.Right, MousePasteButton.Middle, MousePasteButton.Both];
 
     // The dropdown's items, in order.
     private static readonly TmuxLegacyMode[] TmuxLegacyModes =
@@ -90,6 +93,7 @@ public partial class SettingsWindow : Window
         _skipNewlinePasteConfirm = this.FindControl<CheckBox>("SkipNewlinePasteConfirmCheckBox")!;
         _sftpUse12HourTime  = this.FindControl<CheckBox>("SftpUse12HourTimeCheckBox")!;
         _tmuxLegacyMode     = this.FindControl<ComboBox>("TmuxLegacyModeComboBox")!;
+        _mousePasteButton   = this.FindControl<ComboBox>("MousePasteButtonComboBox")!;
         _builtInExtBox      = this.FindControl<TextBox>("BuiltInExtBox")!;
         _builtInDefaultCheck = this.FindControl<CheckBox>("BuiltInDefaultCheck")!;
 
@@ -99,6 +103,7 @@ public partial class SettingsWindow : Window
         _skipNewlinePasteConfirm.IsChecked = SettingsService.App.SkipNewlinePasteConfirmation;
         _sftpUse12HourTime.IsChecked = SettingsService.App.SftpUse12HourTime;
         _tmuxLegacyMode.SelectedIndex = Math.Max(0, Array.IndexOf(TmuxLegacyModes, SettingsService.App.TmuxLegacyMode));
+        _mousePasteButton.SelectedIndex = Math.Max(0, Array.IndexOf(MousePasteButtons, SettingsService.App.MousePasteButton));
 
         // Populate built-in editor controls
         var builtIn = SettingsService.App.Applications
@@ -143,6 +148,8 @@ public partial class SettingsWindow : Window
         SettingsService.App.SftpUse12HourTime = _sftpUse12HourTime.IsChecked == true;
         if (_tmuxLegacyMode.SelectedIndex is >= 0 and var i && i < TmuxLegacyModes.Length)
             SettingsService.App.TmuxLegacyMode = TmuxLegacyModes[i];
+        if (_mousePasteButton.SelectedIndex is >= 0 and var m && m < MousePasteButtons.Length)
+            SettingsService.App.MousePasteButton = MousePasteButtons[m];
 
         var newApps = new List<ApplicationEntry>();
 

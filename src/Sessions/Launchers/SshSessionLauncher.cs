@@ -121,7 +121,7 @@ public sealed class SshSessionLauncher : ISessionLauncher
                 ex.Message.Contains("passphrase", StringComparison.OrdinalIgnoreCase) ||
                 ex.Message.Contains("encrypted", StringComparison.OrdinalIgnoreCase))
             {
-                var passphrase = await promptHost.PromptForPassphraseAsync(settings.KeyFilePath, settings.Host);
+                var passphrase = await KeyPassphrasePrompt.PromptUntilValidAsync(promptHost, settings.KeyFilePath, settings.Host);
                 if (passphrase is null)
                     throw new OperationCanceledException("User cancelled passphrase entry.");
                 settings.TransientKeyPassphrase = passphrase;
@@ -335,6 +335,12 @@ public sealed class SshSessionLauncher : ISessionLauncher
                 }
             }
 
+            // SFTP rides its own SSH connection, separate from the shell's. Without a
+            // keepalive of its own it sits idle between browses and NAT/firewall/sshd idle
+            // timeouts drop it while the (keepalive'd) shell carries on — leaving the panel
+            // with "Client not connected". Match the shell client's interval.
+            sftpClient.KeepAliveInterval = TimeSpan.FromSeconds(30);
+
             var connectTask = Task.Run(() => sftpClient.Connect(), ct2)
                 .ContinueWith(t =>
                 {
@@ -432,8 +438,13 @@ public sealed class SshSessionLauncher : ISessionLauncher
         SshSessionInstance instance)
     {
         await loadedTask;
-        var cols = (uint)Math.Max(80, tc.Terminal.Cols);
-        var rows = (uint)Math.Max(24, tc.Terminal.Rows);
+        // The remote PTY must be told the grid's real size. This used to be floored at
+        // 80x24, so a terminal narrower than that at connect (SFTP panel open, a split,
+        // a small window) left readline wrapping at column 80 on a narrower screen —
+        // history recall and completion then redrew over the current line. The terminal
+        // only forwards a resize when its grid *changes*, so nothing corrected it until
+        // the window was next resized.
+        var (cols, rows) = PtySizing.Of(tc);
         var shellSw = Stopwatch.StartNew();
         var shell = client.CreateShellStream(settings.Term, cols, rows, 0, 0, 0x10000);
         Debug.WriteLine($"[SSH] CreateShellStream: {shellSw.ElapsedMilliseconds}ms");
@@ -453,6 +464,7 @@ public sealed class SshSessionLauncher : ISessionLauncher
         instance.MarkReadyForShellIntegration();
 
         tc.AttachConnection(connection);
+        PtySizing.Sync(tc, connection);
 
         // Claim focus once the input system has settled, as LaunchProcess does for local shells.
         Dispatcher.UIThread.Post(() =>
@@ -1023,6 +1035,29 @@ internal sealed class SshSessionInstance : ISessionInstance
         }
     }
 
+    /// <summary>
+    /// Takes over a tmux session the user started by hand in this tab's shell: shows it
+    /// through control mode, then detaches the shell's own client (over a separate exec
+    /// channel — nothing is typed into the shell), which leaves that shell at its prompt
+    /// underneath. Control mode starts first, so if it fails the shell's tmux is untouched.
+    /// </summary>
+    internal async Task<string?> ShowOwnTmuxNativelyAsync()
+    {
+        if (_connectionEnded || !_client.IsAlive()) return "Session is disconnected.";
+        if (_tmuxControl is not null) return "This tab already shows tmux natively.";
+        var owns = await Task.Run(() => TmuxClient.FindOwnClients(_client));
+        if (owns.Count == 0) { SetTmuxOwn(null); return "This tab's shell is not inside tmux."; }
+        if (owns.Count > 1) return AmbiguousClients;
+        var own = owns[0];
+
+        if (await EnterTmuxAsync(own.SessionName) is { } enterError) return enterError;
+
+        var detachError = await Task.Run(() => TmuxClient.DetachClient(_client, own.ClientTty));
+        if (detachError is null) SetTmuxOwn(null);
+        else Log.Warn("tmux", $"Shown natively, but detaching the shell's client {own.ClientTty} failed: {detachError}");
+        return null;
+    }
+
     /// <summary>Leaves tmux mode: this client detaches, and the tab shows its shell again.</summary>
     internal void DetachTmux()
     {
@@ -1360,8 +1395,7 @@ internal sealed class SshSessionInstance : ISessionInstance
                 await loaded.Task;
             }
             var term = (_definition.Settings as SshSettings)?.Term ?? "xterm-256color";
-            var cols = (uint)Math.Max(20, tc.Terminal.Cols);
-            var rows = (uint)Math.Max(5, tc.Terminal.Rows);
+            var (cols, rows) = PtySizing.Of(tc);
             var shell = await Task.Run(() => _client.CreateShellStream(term, cols, rows, 0, 0, 0x10000));
             var connection = new SshPtyConnection(_client, shell) { OwnsClient = false };
 
@@ -1381,6 +1415,7 @@ internal sealed class SshSessionInstance : ISessionInstance
                 connection.ArmShellIntegration(cd + Osc7ShellIntegrationCommand);
             }
             tc.AttachConnection(connection);
+            PtySizing.Sync(tc, connection);
         }
         catch (Exception ex)
         {
@@ -1604,4 +1639,26 @@ internal sealed class SshSessionInstance : ISessionInstance
     }
 
     public void Dispose() => Kill();
+}
+
+/// <summary>
+/// The size an SSH shell's remote PTY is opened with, and the re-sync after attaching.
+/// The terminal forwards a resize only when its grid changes, so a size that drifted
+/// between opening the channel and attaching it would otherwise never reach the host.
+/// </summary>
+internal static class PtySizing
+{
+    /// <summary>The grid's real size; 80x24 only while it has not been laid out yet.</summary>
+    public static (uint Cols, uint Rows) Of(TerminalControl tc)
+    {
+        int cols = tc.Terminal.Cols, rows = tc.Terminal.Rows;
+        return cols > 0 && rows > 0 ? ((uint)cols, (uint)rows) : (80u, 24u);
+    }
+
+    /// <summary>Tells the host the grid's current size (cheap; the server ignores a no-op).</summary>
+    public static void Sync(TerminalControl tc, SshPtyConnection connection)
+    {
+        if (tc.Terminal.Cols > 0 && tc.Terminal.Rows > 0)
+            connection.Resize(tc.Terminal.Cols, tc.Terminal.Rows);
+    }
 }

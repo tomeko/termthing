@@ -51,6 +51,18 @@
                                FontWeight="SemiBold"
                                Margin="0,8,0,2"/>
 
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock Text="Paste with mouse:"
+                                   VerticalAlignment="Center"/>
+                        <ComboBox x:Name="MousePasteButtonComboBox"
+                                  Width="300"
+                                  VerticalAlignment="Center">
+                            <ComboBoxItem Content="Right-click"/>
+                            <ComboBoxItem Content="Middle-click (right-click opens menu)"/>
+                            <ComboBoxItem Content="Right- or middle-click"/>
+                        </ComboBox>
+                    </StackPanel>
+
                     <CheckBox x:Name="SkipPasteConfirmCheckBox"
                               Content="Skip paste confirmation in terminal (security risk — clipboard content runs immediately)"/>
 

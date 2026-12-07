@@ -111,6 +111,7 @@ public partial class SftpFileBrowserView : UserControl
 
     // Per-session delete confirmation suppression
     private bool _suppressDeleteConfirmThisSession;
+    private bool _suppressTransferConfirmThisSession;
 
     /// <summary>
     /// Stable identifier for this SFTP session, used as the key in
@@ -334,11 +335,47 @@ public partial class SftpFileBrowserView : UserControl
         _ = NavigateAsync(path);
     }
 
+    private readonly SemaphoreSlim _reconnectGate = new(1, 1);
+
+    /// <summary>
+    /// Reconnects the SFTP client if its connection has dropped (idle timeout, sleep/resume,
+    /// network change) while the shell — a separate SSH connection — stayed up. Returns
+    /// false, with the reason in the status bar, when it can't be brought back.
+    /// </summary>
+    private async Task<bool> EnsureConnectedAsync()
+    {
+        if (_sftpClient.IsAlive()) return true;
+        await _reconnectGate.WaitAsync();
+        try
+        {
+            if (_sftpClient.IsAlive()) return true; // another caller got there first
+            Dispatcher.UIThread.Post(() => SetStatus("SFTP connection lost — reconnecting…"));
+            Log.Info("sftp", "SFTP client not connected; reconnecting");
+            await Task.Run(() => _sftpClient.Connect());
+            Dispatcher.UIThread.Post(() => SetStatus(null));
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false; // session torn down
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("sftp", $"SFTP reconnect failed: {ex.Message}");
+            Dispatcher.UIThread.Post(() => SetStatus($"SFTP disconnected and reconnect failed: {ex.Message}"));
+            return false;
+        }
+        finally
+        {
+            _reconnectGate.Release();
+        }
+    }
+
     private async Task NavigateAsync(string path)
     {
         if (_navigating) return;
-        if (!_sftpClient.IsAlive()) return;
         _navigating = true;
+        if (!await EnsureConnectedAsync()) { _navigating = false; return; }
 
         try
         {
@@ -875,6 +912,7 @@ public partial class SftpFileBrowserView : UserControl
         var displayHost = _sshClient is not null
             ? $"{_sshClient.ConnectionInfo.Username}@{_sshClient.ConnectionInfo.Host}"
             : _sftpClient.ConnectionInfo.Host;
+        if (!await EnsureConnectedAsync()) return;
         var opener = new SftpFileOpener(_sftpClient, SessionEditorId, displayHost, host, _editorRegistry);
         try
         {
@@ -953,6 +991,7 @@ public partial class SftpFileBrowserView : UserControl
 
     private async Task EnqueueDownloadAsync(IReadOnlyList<SftpEntry> entries, string destDir)
     {
+        if (!await EnsureConnectedAsync()) return;
         SetStatus("Building download list…");
         List<TransferJob> jobs;
         try
@@ -970,6 +1009,7 @@ public partial class SftpFileBrowserView : UserControl
         catch (Exception ex)
         {
             SetStatus($"Download failed: {ex.Message}");
+            ClearEntrySelection();
             return;
         }
 
@@ -977,6 +1017,7 @@ public partial class SftpFileBrowserView : UserControl
         if (jobs.Count == 0)
         {
             SetStatus("Nothing to download — the selection contains no files.");
+            ClearEntrySelection();
             return;
         }
 
@@ -985,6 +1026,7 @@ public partial class SftpFileBrowserView : UserControl
             return;
 
         _transferQueue.Enqueue(jobs);
+        ClearEntrySelection();
     }
 
     private void BuildDownloadJobsRecursive(SftpEntry entry, string localDir, List<TransferJob> jobs)
@@ -1070,6 +1112,7 @@ public partial class SftpFileBrowserView : UserControl
         var displayHost = _sshClient is not null
             ? $"{_sshClient.ConnectionInfo.Username}@{_sshClient.ConnectionInfo.Host}"
             : _sftpClient.ConnectionInfo.Host;
+        if (!await EnsureConnectedAsync()) return;
         var opener = new SftpFileOpener(_sftpClient, SessionEditorId, displayHost, host, _editorRegistry);
         try
         {
@@ -1160,6 +1203,7 @@ public partial class SftpFileBrowserView : UserControl
     private async Task DeleteEntriesAsync(IReadOnlyList<SftpEntry> entries)
     {
         if (entries.Count == 0) return;
+        if (!await EnsureConnectedAsync()) return;
 
         if (!_suppressDeleteConfirmThisSession)
         {
@@ -1192,6 +1236,7 @@ public partial class SftpFileBrowserView : UserControl
             }
         });
 
+        ClearEntrySelection();
         Refresh();
     }
 
@@ -1281,6 +1326,7 @@ public partial class SftpFileBrowserView : UserControl
             ? $"{_sshClient.ConnectionInfo.Username}@{_sshClient.ConnectionInfo.Host}"
             : _sftpClient.ConnectionInfo.Host;
 
+        if (!await EnsureConnectedAsync()) return;
         var opener = new SftpFileOpener(
             _sftpClient,
             SessionEditorId,
@@ -1499,6 +1545,7 @@ public partial class SftpFileBrowserView : UserControl
     /// </summary>
     private async Task HandleInternalMoveAsync(IReadOnlyList<SftpEntry> sources, string destDir)
     {
+        if (!await EnsureConnectedAsync()) return;
         var normalizedDest = destDir.TrimEnd('/');
         if (string.IsNullOrEmpty(normalizedDest)) normalizedDest = "/";
 
@@ -1555,6 +1602,7 @@ public partial class SftpFileBrowserView : UserControl
             }
         }
 
+        ClearEntrySelection();
         Refresh();
         int moved = toMove.Count - failures.Count;
         if (failures.Count > 0)
@@ -1653,6 +1701,7 @@ public partial class SftpFileBrowserView : UserControl
     /// </summary>
     private async Task UploadLocalPathsAsync(List<string> localPaths, string destDir)
     {
+        if (!await EnsureConnectedAsync()) return;
         // Local-only scan: count files and compute size for the confirmation prompt
         var preview = new List<TransferJob>();
         await Task.Run(() =>
@@ -1738,12 +1787,20 @@ public partial class SftpFileBrowserView : UserControl
     /// stray Enter or double-click can never start a transfer the user didn't mean.
     /// Fails closed (returns false) when there is no window to show it on.
     /// </summary>
-    private static async Task<bool> ShowTransferConfirmAsync(
+    private async Task<bool> ShowTransferConfirmAsync(
         string verb, int fileCount, long totalBytes, string destPath, Window? owner)
     {
+        if (_suppressTransferConfirmThisSession) return true;
         if (owner == null) return false;
 
         bool confirmed = false;
+
+        var chk = new CheckBox
+        {
+            Content = "Don't ask again this session",
+            FontSize = 11,
+            Foreground = Brushes.Gray,
+        };
 
         var sizeStr = totalBytes switch
         {
@@ -1774,6 +1831,7 @@ public partial class SftpFileBrowserView : UserControl
                         Text = $"{verb} {fileCount} file{(fileCount != 1 ? "s" : "")} ({sizeStr}) to:\n{destPath}",
                         TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                     },
+                    chk,
                     new StackPanel
                     {
                         Orientation = Avalonia.Layout.Orientation.Horizontal,
@@ -1785,7 +1843,14 @@ public partial class SftpFileBrowserView : UserControl
             },
         };
 
-        okBtn.Click     += (_, _) => { confirmed = true;  win.Close(); };
+        okBtn.Click     += (_, _) =>
+        {
+            confirmed = true;
+            // Only a confirmed transfer can turn the prompt off; ticking the box and
+            // cancelling would otherwise silently arm the next transfer.
+            if (chk.IsChecked == true) _suppressTransferConfirmThisSession = true;
+            win.Close();
+        };
         cancelBtn.Click += (_, _) => { confirmed = false; win.Close(); };
         win.Opened      += (_, _) => cancelBtn.Focus();
 
@@ -1912,6 +1977,19 @@ public partial class SftpFileBrowserView : UserControl
 
     private void OnFilesGridPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        // A press on a scrollbar (thumb, track, arrows) is scrolling, never a row click.
+        // Row hit-testing spans the grid's full width, scrollbar included, so without
+        // this, dragging the thumb arms — and then starts — a drag-out of the row
+        // behind it (the scrollbar captures the pointer, which still counts as the grid).
+        if (IsInScrollBar(e.Source))
+        {
+            _dragOutPending     = null;
+            _dragOutPointerArgs = null;
+            _clickedSoleSelectedItem = false;
+            _collapseSelectionOnRelease = null;
+            return;
+        }
+
         // Track right-click position for blank-area context menu detection
         var pt = e.GetCurrentPoint(_filesGrid);
         if (pt.Properties.IsRightButtonPressed)
@@ -2008,6 +2086,22 @@ public partial class SftpFileBrowserView : UserControl
         _ = InitiateDragDownloadAsync(entries, pressedArgs ?? throw new InvalidOperationException("Pressed event args missing"));
     }
 
+    /// <summary>
+    /// An operation on the selection (download, drag-out, move, delete) has run its course,
+    /// successfully or not: drop the selection so the next action doesn't silently apply to
+    /// it again. Not called when the user cancels a confirmation — they may want to retry.
+    /// </summary>
+    private void ClearEntrySelection()
+    {
+        _filesGrid.SelectedItems?.Clear();
+        _filesGrid.SelectedItem = null;
+    }
+
+    private static bool IsInScrollBar(object? source)
+        => source is Visual v
+           && (v is Avalonia.Controls.Primitives.ScrollBar
+               || v.GetVisualAncestors().OfType<Avalonia.Controls.Primitives.ScrollBar>().Any());
+
     private bool IsCapturedByGrid(IPointer pointer)
         => pointer.Captured is Visual v && (v == _filesGrid || _filesGrid.IsVisualAncestorOf(v));
 
@@ -2078,7 +2172,7 @@ public partial class SftpFileBrowserView : UserControl
                     Log.Warn("sftp", $"native drag failed, falling back: {ex.Message}");
                     started = false;
                 }
-                if (started) return;
+                if (started) { ClearEntrySelection(); return; }
             }
 
             // Folder drag-out on Windows would pre-download the whole tree while the mouse
@@ -2089,6 +2183,7 @@ public partial class SftpFileBrowserView : UserControl
                 return;
             }
 
+            if (!await EnsureConnectedAsync()) return;
             SetStatus("Preparing download…");
             Log.Info("sftp", $"Drag-out started: {what}{(anyDirectory ? " (with folders)" : "")}");
 
@@ -2122,6 +2217,7 @@ public partial class SftpFileBrowserView : UserControl
                 Log.Warn("sftp", $"Drag-out download of {what} failed", ex);
                 SetStatus($"Drag-out download failed: {ex.Message}");
                 TryDeleteDirectory(sessionTemp);
+                ClearEntrySelection();
                 return;
             }
             finally
@@ -2163,6 +2259,9 @@ public partial class SftpFileBrowserView : UserControl
 
             var effect = await DragDrop.DoDragDropAsync(pointerArgs, transfer, DragDropEffects.Copy);
             Log.Info("sftp", $"Drag-out of {what} finished: {effect}");
+            // Cleared whatever the effect: X11/Wayland drop targets don't reliably report
+            // it, so None can't be told apart from a drop that did copy the files.
+            ClearEntrySelection();
         }
         finally
         {

@@ -59,6 +59,12 @@ public sealed class AppSettings
     public bool SkipNewlinePasteConfirmation { get; set; } = false;
 
     /// <summary>
+    /// Which mouse button pastes into the terminal. A plain right-click that doesn't
+    /// paste opens the Copy/Paste/Clear menu instead (Ctrl+right-click always does).
+    /// </summary>
+    public MousePasteButton MousePasteButton { get; set; } = MousePasteButton.Right;
+
+    /// <summary>
     /// Set after the first launch finishes its one-time onboarding (currently:
     /// the OpenSSH config import prompt). Persisted so the prompt does not return
     /// on subsequent launches even if the user declined the import.
@@ -101,6 +107,19 @@ public sealed class AppSettings
         }
         FileAssociations.Clear();
     }
+}
+
+/// <summary>Which mouse button pastes into the terminal. See <see cref="AppSettings.MousePasteButton"/>.</summary>
+public enum MousePasteButton
+{
+    /// <summary>Right-click pastes; middle-click goes to the terminal as usual.</summary>
+    Right,
+
+    /// <summary>Middle-click pastes (X11 style); right-click opens the context menu.</summary>
+    Middle,
+
+    /// <summary>Both right- and middle-click paste.</summary>
+    Both,
 }
 
 /// <summary>When the legacy tmux actions (typed into the shell) are offered. See <see cref="AppSettings.TmuxLegacyMode"/>.</summary>
